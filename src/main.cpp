@@ -265,13 +265,17 @@ $on_mod(Loaded) {
     larp::current = larp::cfg.fps;
 }
 
-class $modify(CCLabelBMFont) {
+// Un solo setString por clase: con dos en la misma, Geode no puede
+// resolver las variantes y la compilación falla.
+class $modify(LarpBMFont, CCLabelBMFont) {
     void setString(char const* str) {
         std::string fake;
         if (larp::replaceText(this, str, fake)) CCLabelBMFont::setString(fake.c_str());
         else CCLabelBMFont::setString(str);
     }
+};
 
+class $modify(LarpBMFontUpdate, CCLabelBMFont) {
     void setString(char const* str, bool update) {
         std::string fake;
         if (larp::replaceText(this, str, fake)) CCLabelBMFont::setString(fake.c_str(), update);
@@ -323,11 +327,4 @@ class $modify(LarpPauseLayer, PauseLayer) {
         if (!sprite) return;
         sprite->setScale(size / sprite->getContentSize().width);
 
-        auto button = CCMenuItemExt::createSpriteExtra(sprite, [](auto) {
-            larp::LarpPopup::create()->show();
-        });
-        button->setID("larp-button"_spr);
-        menu->addChild(button);
-        menu->updateLayout();
-    }
-};
+        auto button = CCMenuItemExt::createSpriteExtra(sprite, [
