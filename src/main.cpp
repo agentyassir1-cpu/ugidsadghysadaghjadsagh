@@ -15,7 +15,7 @@
 
 using namespace geode::prelude;
 
-namespace {
+namespace larp {
 
 enum Mode { Off = 0, Vanilla = 1, MegaHack = 2 };
 
@@ -254,35 +254,35 @@ public:
     }
 };
 
-} // namespace
+} // namespace larp
 
 $on_mod(Loaded) {
     auto mod = Mod::get();
-    cfg.mode = mod->getSavedValue<int>("mode", Off);
-    cfg.fps = mod->getSavedValue<int>("fps", 3500);
-    cfg.min = mod->getSavedValue<int>("min", 3450);
-    cfg.max = mod->getSavedValue<int>("max", 3550);
-    current = cfg.fps;
+    larp::cfg.mode = mod->getSavedValue<int>("mode", larp::Off);
+    larp::cfg.fps = mod->getSavedValue<int>("fps", 3500);
+    larp::cfg.min = mod->getSavedValue<int>("min", 3450);
+    larp::cfg.max = mod->getSavedValue<int>("max", 3550);
+    larp::current = larp::cfg.fps;
 }
 
 class $modify(CCLabelBMFont) {
     void setString(char const* str) {
         std::string fake;
-        if (replaceText(this, str, fake)) CCLabelBMFont::setString(fake.c_str());
+        if (larp::replaceText(this, str, fake)) CCLabelBMFont::setString(fake.c_str());
         else CCLabelBMFont::setString(str);
     }
 
     void setString(char const* str, bool update) {
         std::string fake;
-        if (replaceText(this, str, fake)) CCLabelBMFont::setString(fake.c_str(), update);
+        if (larp::replaceText(this, str, fake)) CCLabelBMFont::setString(fake.c_str(), update);
         else CCLabelBMFont::setString(str, update);
     }
 };
 
 class $modify(CCLabelAtlas) {
     void setString(char const* str) {
-        if (cfg.mode == Vanilla && isVanillaLabel(this)) {
-            auto fake = fakeVanillaText(str);
+        if (larp::cfg.mode == larp::Vanilla && larp::isVanillaLabel(this)) {
+            auto fake = larp::fakeVanillaText(str);
             CCLabelAtlas::setString(fake.c_str());
         }
         else {
@@ -294,8 +294,8 @@ class $modify(CCLabelAtlas) {
 class $modify(CCScheduler) {
     void update(float dt) {
         CCScheduler::update(dt);
-        if (cfg.mode != Off && stepValue() && cfg.mode == MegaHack) {
-            refreshTracked();
+        if (larp::cfg.mode != larp::Off && larp::stepValue() && larp::cfg.mode == larp::MegaHack) {
+            larp::refreshTracked();
         }
     }
 };
@@ -305,7 +305,13 @@ class $modify(LarpPauseLayer, PauseLayer) {
         PauseLayer::customSetup();
 
         auto menu = this->getChildByID("right-button-menu");
-        if (!menu) return;
+        if (!menu) {
+            auto win = CCDirector::get()->getWinSize();
+            auto own = CCMenu::create();
+            own->setPosition({win.width - 30.f, win.height / 2});
+            this->addChild(own, 10);
+            menu = own;
+        }
 
         // mismo tamaño que los demás botones de la columna
         float size = 36.f;
@@ -318,7 +324,7 @@ class $modify(LarpPauseLayer, PauseLayer) {
         sprite->setScale(size / sprite->getContentSize().width);
 
         auto button = CCMenuItemExt::createSpriteExtra(sprite, [](auto) {
-            LarpPopup::create()->show();
+            larp::LarpPopup::create()->show();
         });
         button->setID("larp-button"_spr);
         menu->addChild(button);
