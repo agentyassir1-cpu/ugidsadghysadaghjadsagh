@@ -1,0 +1,31 @@
+name: Compilar mod
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        gd:
+          - { version: "2.2081", geode: "5.6.1" }
+          - { version: "2.2091", geode: "6.2.0" }
+    name: GD ${{ matrix.gd.version }} PC
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ajustar mod.json a la version
+        shell: bash
+        run: |
+          sed -i 's/"geode": "[^"]*"/"geode": "${{ matrix.gd.geode }}"/' mod.json
+          sed -i 's/"2\.20[0-9]*"/"${{ matrix.gd.version }}"/g' mod.json
+
+      - uses: geode-sdk/build-geode-mod@main
+        id: build
+        with:
+          target: Win64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fps-larp-GD${{ matrix.gd.version }}-Win64
+          path: ${{ steps.build.outputs.build-output }}
