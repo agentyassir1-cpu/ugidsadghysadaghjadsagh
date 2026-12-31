@@ -3,22 +3,24 @@ on: [push, workflow_dispatch]
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        gd:
-          - { version: "2.2081", geode: "5.6.1" }
-          - { version: "2.2091", geode: "6.2.0" }
-    name: GD ${{ matrix.gd.version }} PC
+    name: GD 2.2091 PC
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Ajustar mod.json a la version
+      # Muestra los errores de compilacion en el resumen de la ejecucion
+      - name: Mostrar errores
         shell: bash
         run: |
-          sed -i 's/"geode": "[^"]*"/"geode": "${{ matrix.gd.geode }}"/' mod.json
-          sed -i 's/"2\.20[0-9]*"/"${{ matrix.gd.version }}"/g' mod.json
+          cat > errores.json <<'EOF'
+          {"problemMatcher":[
+            {"owner":"msvc","pattern":[{"regexp":"^\\s*(?:\\d+>)?(.+?)\\((\\d+)(?:,(\\d+))?\\)\\s*:\\s*(?:fatal )?error\\s*:?\\s*(.+)$","file":1,"line":2,"column":3,"message":4}]},
+            {"owner":"clang","pattern":[{"regexp":"^(.+?):(\\d+):(\\d+): (?:fatal )?error: (.+)$","file":1,"line":2,"column":3,"message":4}]},
+            {"owner":"cmake","pattern":[{"regexp":"^(CMake Error.*)$","message":1}]},
+            {"owner":"cli","pattern":[{"regexp":"^.*(\\[?(?:Error|FATAL)\\]? .+)$","message":1}]}
+          ]}
+          EOF
+          echo "::add-matcher::errores.json"
 
       - uses: geode-sdk/build-geode-mod@main
         id: build
@@ -27,5 +29,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: fps-larp-GD${{ matrix.gd.version }}-Win64
+          name: fps-larp-GD2.2091-PC
           path: ${{ steps.build.outputs.build-output }}
