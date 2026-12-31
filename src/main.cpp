@@ -326,5 +326,11 @@ class $modify(LarpPauseLayer, PauseLayer) {
         auto sprite = CCSprite::create("kiwi.png"_spr);
         if (!sprite) return;
         sprite->setScale(size / sprite->getContentSize().width);
-
-        auto button = CCMenuItemExt::createSpriteExtra(sprite, [
+        auto button = CCMenuItemExt::createSpriteExtra(sprite, [](auto) {
+            larp::LarpPopup::create()->show();
+        });
+        button->setID("larp-button"_spr);
+        menu->addChild(button);
+        menu->updateLayout();
+    }
+};
