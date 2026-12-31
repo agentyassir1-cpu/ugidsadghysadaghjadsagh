@@ -24,6 +24,7 @@ struct Config {
     int fps = 3500;
     int min = 3450;
     int max = 3550;
+    int size = 100; // tamaño del contador vanilla, en %
 } cfg;
 
 int current = 3500;
@@ -34,6 +35,7 @@ void saveConfig() {
     mod->setSavedValue<int>("fps", cfg.fps);
     mod->setSavedValue<int>("min", cfg.min);
     mod->setSavedValue<int>("max", cfg.max);
+    mod->setSavedValue<int>("size", cfg.size);
 }
 
 // Camina al azar alrededor del valor elegido, sin salirse del rango.
@@ -62,30 +64,40 @@ std::string formatLike(double value, std::string const& sample) {
     return fmt::format("{:.{}f}", value, decimals);
 }
 
-// Reconoce "240 FPS", "240.0FPS" o "FPS: 240" y cambia solo el número.
+// Cambia el número pegado a "FPS" ("240 FPS", "FPS: 240") aunque el label
+// tenga más líneas o más texto. El resto se queda igual.
 bool fakeMegaHackText(char const* str, std::string& out) {
     if (!str || !std::strstr(str, "FPS")) return false;
     std::string s = str;
-    size_t i = 0;
-    auto skip = [&] {
-        while (i < s.size() && (s[i] == ' ' || s[i] == ':')) i++;
-    };
-    auto word = [&] {
-        if (s.compare(i, 3, "FPS") != 0) return false;
-        i += 3;
-        return true;
-    };
+    auto isNum = [&](size_t i) { return isDigit(s[i]) || s[i] == '.' || s[i] == ','; };
+    bool changed = false;
 
-    skip(); word(); skip();
-    size_t start = i;
-    while (i < s.size() && (isDigit(s[i]) || s[i] == '.' || s[i] == ',')) i++;
-    size_t end = i;
-    if (end == start || !isDigit(s[start])) return false;
-    skip(); word(); skip();
-    if (i != s.size()) return false;
+    size_t pos = s.find("FPS");
+    while (pos != std::string::npos) {
+        size_t next = pos + 3;
+        // número antes de "FPS"
+        size_t end = pos;
+        while (end > 0 && s[end - 1] == ' ') end--;
+        size_t start = end;
+        while (start > 0 && isNum(start - 1)) start--;
 
-    out = s.substr(0, start) + formatLike(current, s.substr(start, end - start)) + s.substr(end);
-    return true;
+        // si no, número después de "FPS:"
+        if (start == end) {
+            start = pos + 3;
+            while (start < s.size() && (s[start] == ' ' || s[start] == ':')) start++;
+            end = start;
+            while (end < s.size() && isNum(end)) end++;
+        }
+        if (start != end && isDigit(s[start])) {
+            auto value = formatLike(current, s.substr(start, end - start));
+            if (start < pos) next = next + value.size() - (end - start);
+            s.replace(start, end - start, value);
+            changed = true;
+        }
+        pos = s.find("FPS", next);
+    }
+    if (changed) out = s;
+    return changed;
 }
 
 // El contador del juego: cambia el primer número y, si hay un segundo
@@ -161,10 +173,80 @@ void refreshTracked() {
     });
 }
 
+// Busca labels con "FPS" que ya estaban en pantalla (Mega Hack puede reescribir
+// el texto solo cuando cambia, así que no basta con esperar a setString).
+void scan(CCNode* node, int depth, std::vector<std::string>* report) {
+    if (!node || depth > 10 || !node->isVisible()) return;
+
+    if (auto label = typeinfo_cast<CCLabelBMFont*>(node)) {
+        std::string text = label->getString();
+        std::string fake;
+        if (text.find("FPS") != std::string::npos) {
+            if (report) {
+                if (report->size() < 8) report->push_back("BMFont: " + text);
+            }
+            else if (fakeMegaHackText(text.c_str(), fake)) {
+                track(label);
+                label->setString(fake.c_str());
+            }
+        }
+        return;
+    }
+    if (auto label = typeinfo_cast<CCLabelTTF*>(node)) {
+        std::string text = label->getString();
+        std::string fake;
+        if (text.find("FPS") != std::string::npos) {
+            if (report) {
+                if (report->size() < 8) report->push_back("TTF: " + text);
+            }
+            else if (fakeMegaHackText(text.c_str(), fake)) {
+                label->setString(fake.c_str());
+            }
+        }
+        return;
+    }
+
+    auto children = node->getChildren();
+    // las capas con cientos de objetos del nivel no tienen labels de FPS
+    if (!children || children->count() > 300) return;
+    for (unsigned int i = 0; i < children->count(); i++) {
+        scan(static_cast<CCNode*>(children->objectAtIndex(i)), depth + 1, report);
+    }
+}
+
+void scanAll(std::vector<std::string>* report = nullptr) {
+    auto director = CCDirector::get();
+    scan(director->getRunningScene(), 0, report);
+    scan(director->getNotificationNode(), 0, report);
+}
+
+void applyVanillaSize() {
+    static CCNode* last = nullptr;
+    static float base = 1.f;
+    static bool scaled = false;
+
+    CCNode* label = CCDirector::get()->m_pFPSLabel;
+    if (!label) return;
+    if (label != last) {
+        last = label;
+        base = label->getScale();
+        scaled = false;
+    }
+    if (cfg.mode == Vanilla) {
+        label->setScale(base * cfg.size / 100.f);
+        scaled = true;
+    }
+    else if (scaled) {
+        label->setScale(base);
+        scaled = false;
+    }
+}
+
 class LarpPopup : public geode::Popup {
     TextInput* m_fps = nullptr;
     TextInput* m_min = nullptr;
     TextInput* m_max = nullptr;
+    TextInput* m_size = nullptr;
     CCMenuItemSpriteExtra* m_modes[3] = {};
 
     static ButtonSprite* modeSprite(int mode, bool selected) {
@@ -187,8 +269,8 @@ class LarpPopup : public geode::Popup {
 
     TextInput* addRow(char const* title, int value, float y) {
         auto label = CCLabelBMFont::create(title, "goldFont.fnt");
-        label->setScale(.6f);
-        label->setPosition({80.f, y});
+        label->setScale(.5f);
+        label->setPosition({85.f, y});
         m_mainLayer->addChild(label);
 
         auto input = TextInput::create(110.f, "0");
@@ -201,12 +283,13 @@ class LarpPopup : public geode::Popup {
     }
 
     bool init() {
-        if (!Popup::init(320.f, 250.f)) return false;
+        if (!Popup::init(320.f, 280.f)) return false;
         this->setTitle("FPS Larp");
 
-        m_fps = addRow("FPS", cfg.fps, 195.f);
-        m_min = addRow("Minimo", cfg.min, 158.f);
-        m_max = addRow("Maximo", cfg.max, 121.f);
+        m_fps = addRow("FPS", cfg.fps, 222.f);
+        m_min = addRow("Minimo", cfg.min, 190.f);
+        m_max = addRow("Maximo", cfg.max, 158.f);
+        m_size = addRow("Tam. vanilla %", cfg.size, 126.f);
 
         float xs[] = {60.f, 155.f, 255.f};
         for (int i = 0; i < 3; i++) {
@@ -214,7 +297,7 @@ class LarpPopup : public geode::Popup {
                 modeSprite(i, i == cfg.mode),
                 [this, i](auto) { this->selectMode(i); }
             );
-            m_modes[i]->setPosition({xs[i], 75.f});
+            m_modes[i]->setPosition({xs[i], 84.f});
             m_buttonMenu->addChild(m_modes[i]);
         }
 
@@ -222,8 +305,20 @@ class LarpPopup : public geode::Popup {
             ButtonSprite::create("Guardar"),
             [this](auto) { this->apply(); }
         );
-        save->setPosition({160.f, 30.f});
+        save->setPosition({90.f, 34.f});
         m_buttonMenu->addChild(save);
+
+        auto checkSprite = ButtonSprite::create("Diagnostico");
+        checkSprite->setScale(.7f);
+        auto check = CCMenuItemExt::createSpriteExtra(checkSprite, [](auto) {
+            std::vector<std::string> found;
+            scanAll(&found);
+            std::string text = found.empty() ? "No hay labels con FPS en pantalla." : "";
+            for (auto& line : found) text += line + "\n";
+            FLAlertLayer::create("Labels", text, "OK")->show();
+        });
+        check->setPosition({225.f, 34.f});
+        m_buttonMenu->addChild(check);
         return true;
     }
 
@@ -235,6 +330,7 @@ class LarpPopup : public geode::Popup {
         cfg.fps = read(m_fps, cfg.fps);
         cfg.min = read(m_min, cfg.min);
         cfg.max = read(m_max, cfg.max);
+        cfg.size = std::clamp(read(m_size, cfg.size), 20, 500);
         if (cfg.min > cfg.max) std::swap(cfg.min, cfg.max);
         cfg.fps = std::clamp(cfg.fps, cfg.min, cfg.max);
         current = cfg.fps;
@@ -262,6 +358,7 @@ $on_mod(Loaded) {
     larp::cfg.fps = mod->getSavedValue<int>("fps", 3500);
     larp::cfg.min = mod->getSavedValue<int>("min", 3450);
     larp::cfg.max = mod->getSavedValue<int>("max", 3550);
+    larp::cfg.size = mod->getSavedValue<int>("size", 100);
     larp::current = larp::cfg.fps;
 }
 
@@ -298,7 +395,11 @@ class $modify(CCLabelAtlas) {
 class $modify(CCScheduler) {
     void update(float dt) {
         CCScheduler::update(dt);
-        if (larp::cfg.mode != larp::Off && larp::stepValue() && larp::cfg.mode == larp::MegaHack) {
+        bool changed = larp::cfg.mode != larp::Off && larp::stepValue();
+        larp::applyVanillaSize();
+        if (larp::cfg.mode == larp::MegaHack) {
+            if (changed) larp::scanAll();
+            // cada frame, por si Mega Hack vuelve a poner el valor real
             larp::refreshTracked();
         }
     }
@@ -308,29 +409,21 @@ class $modify(LarpPauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
 
-        auto menu = this->getChildByID("right-button-menu");
-        if (!menu) {
-            auto win = CCDirector::get()->getWinSize();
-            auto own = CCMenu::create();
-            own->setPosition({win.width - 30.f, win.height / 2});
-            this->addChild(own, 10);
-            menu = own;
-        }
-
-        // mismo tamaño que los demás botones de la columna
-        float size = 36.f;
-        if (auto first = menu->getChildByType<CCMenuItemSpriteExtra>(0)) {
-            size = first->getScaledContentSize().width;
-        }
+        // menú propio debajo de la columna derecha, para no chocar con otros mods
+        auto win = CCDirector::get()->getWinSize();
+        auto menu = CCMenu::create();
+        menu->setPosition({win.width - 36.f, win.height * 0.43f});
+        this->addChild(menu, 10);
+        float size = 26.f;
 
         auto sprite = CCSprite::create("kiwi.png"_spr);
         if (!sprite) return;
         sprite->setScale(size / sprite->getContentSize().width);
+
         auto button = CCMenuItemExt::createSpriteExtra(sprite, [](auto) {
             larp::LarpPopup::create()->show();
         });
         button->setID("larp-button"_spr);
         menu->addChild(button);
-        menu->updateLayout();
     }
 };
